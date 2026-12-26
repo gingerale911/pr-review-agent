@@ -1,6 +1,10 @@
-langgraph
+langgraph>=1,<2
+langgraph-checkpoint-sqlite>=3,<4
 langchain
 PyGithub
 python-dotenv
+requests
+typer
+filelock
 pytest
 pytest-mock

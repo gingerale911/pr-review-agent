@@ -2,14 +2,14 @@ import logging
 import re
 from pathlib import Path
 
-OUTPUT_PATH = Path(__file__).resolve().parents[1] / "output.txt"
+OUTPUT_PATH = Path.cwd() / "output.txt"
 
 logger = logging.getLogger("pr_review_agent")
 logger.setLevel(logging.INFO)
 logger.propagate = False
 
 if not logger.handlers:
-    handler = logging.FileHandler(OUTPUT_PATH)
+    handler = logging.FileHandler(OUTPUT_PATH, encoding="utf-8", delay=True)
     handler.setFormatter(logging.Formatter("%(message)s"))
     logger.addHandler(handler)
 

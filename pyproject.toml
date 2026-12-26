@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pr-review-agent"
+version = "0.1.0"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.scripts]
+pr-review = "pr_review_agent.main:app"
+
+[tool.setuptools.packages.find]
+include = ["pr_review_agent*"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["pr_review_agent/requirements.txt"]}

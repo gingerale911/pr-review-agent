@@ -1,12 +1,26 @@
-from langgraph.graph import StateGraph, START, END
-from pr_review_agent.state import PRState
+from hashlib import sha256
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+
+from pr_review_agent.github_client import post_review_comment
+from pr_review_agent.logging_utils import log_action
 from pr_review_agent.nodes import (
-    fetch_pr, expand_context, analyze_single_file, fan_out_files,
-    decide_next_action, read_cross_ref, synthesize,
+    analyze_single_file,
+    decide_next_action,
+    expand_context,
+    fan_out_files,
+    fetch_pr,
+    read_cross_ref,
+    synthesize,
 )
 from pr_review_agent.security import security_subgraph
-from pr_review_agent.github_client import post_review_comment
-from pr_review_agent.logging_utils import log_action, log_transition, reset_log
+from pr_review_agent.state import PRState
+
+
+def route_files(state: PRState):
+    return fan_out_files(state) or "synthesize"
 
 
 def route_decision(state: PRState) -> str:
@@ -15,57 +29,68 @@ def route_decision(state: PRState) -> str:
     return decision
 
 
-def post_to_github(state: PRState) -> dict:
-    review = state.get("final_review", "")
-    if not review:
-        return {"observations": ["No final review to post to GitHub."]}
+def human_approval(state: PRState) -> dict:
+    decision = interrupt({
+        "draft_review": state["final_review"],
+        "security_findings": state.get("security_findings", []),
+    })
+    if not isinstance(decision, dict) or decision.get("approved") is not True:
+        raise ValueError("Explicit approval is required to post a review.")
 
-    url = post_review_comment(state["pr_url"], review)
+    review = decision.get("review", state["final_review"])
+    if not isinstance(review, str) or not review.strip():
+        raise ValueError("The approved review must contain text.")
+    return {"approved": True, "final_review": review}
+
+
+def post_to_github(state: PRState, config: RunnableConfig) -> dict:
+    if state.get("approved") is not True:
+        raise ValueError("Explicit approval is required to post a review.")
+
+    thread_id = config["configurable"]["thread_id"]
+    digest = sha256(thread_id.encode()).hexdigest()
+    url = post_review_comment(
+        state["pr_url"],
+        state["final_review"],
+        marker=f"<!-- pr-review-agent:{digest} -->",
+    )
     log_action("post_to_github", "posted", f"url={url}")
-    return {"observations": [f"Posted PR review to GitHub: {url}"]}
+    return {"comment_url": url, "observations": [f"Posted PR review to GitHub: {url}"]}
 
 
-reset_log()
-log_action("graph", "initialize workflow")
+def build_graph(checkpointer=None):
+    builder = StateGraph(PRState)
+    builder.add_node("fetch_pr", fetch_pr)
+    builder.add_node("expand_context", expand_context)
+    builder.add_node("analyze_single_file", analyze_single_file)
+    builder.add_node("decide_next_action", decide_next_action)
+    builder.add_node("read_cross_ref", read_cross_ref)
+    builder.add_node("security_check", security_subgraph)
+    builder.add_node("synthesize", synthesize)
 
-builder = StateGraph(PRState)
+    builder.add_edge(START, "fetch_pr")
+    builder.add_edge("fetch_pr", "expand_context")
+    builder.add_conditional_edges("expand_context", route_files, ["analyze_single_file", "synthesize"])
+    builder.add_edge("analyze_single_file", "decide_next_action")
+    builder.add_conditional_edges("decide_next_action", route_decision, {
+        "read_more": "read_cross_ref",
+        "security_check": "security_check",
+        "synthesize": "synthesize",
+    })
+    builder.add_edge("read_cross_ref", "decide_next_action")
+    builder.add_edge("security_check", "decide_next_action")
 
-builder.add_node("fetch_pr", fetch_pr)
-builder.add_node("expand_context", expand_context)
-builder.add_node("analyze_single_file", analyze_single_file)
-builder.add_node("decide_next_action", decide_next_action)
-builder.add_node("read_cross_ref", read_cross_ref)
-builder.add_node("security_check", security_subgraph)
-builder.add_node("synthesize", synthesize)
-builder.add_node("post_to_github", post_to_github)
+    if checkpointer is None:
+        builder.add_edge("synthesize", END)
+    else:
+        builder.add_node("human_approval", human_approval)
+        builder.add_node("post_to_github", post_to_github)
+        builder.add_edge("synthesize", "human_approval")
+        builder.add_edge("human_approval", "post_to_github")
+        builder.add_edge("post_to_github", END)
 
-builder.add_edge(START, "fetch_pr")
-log_transition("START", "fetch_pr")
-builder.add_edge("fetch_pr", "expand_context")
-log_transition("fetch_pr", "expand_context")
+    return builder.compile(checkpointer=checkpointer)
 
-# Fan out parallel file analysis
-builder.add_conditional_edges("expand_context", fan_out_files, ["analyze_single_file"]) 
-log_transition("expand_context", "analyze_single_file")
-builder.add_edge("analyze_single_file", "decide_next_action")
-log_transition("analyze_single_file", "decide_next_action")
 
-# Decision routing (with cycles)
-builder.add_conditional_edges("decide_next_action", route_decision, {
-    "read_more": "read_cross_ref",
-    "security_check": "security_check",
-    "synthesize": "synthesize",
-})
-log_transition("decide_next_action", "read_cross_ref")
-log_transition("decide_next_action", "security_check")
-log_transition("decide_next_action", "synthesize")
-builder.add_edge("read_cross_ref", "decide_next_action")
-log_transition("read_cross_ref", "decide_next_action")
-builder.add_edge("security_check", "decide_next_action")
-log_transition("security_check", "decide_next_action")
-builder.add_edge("synthesize", "post_to_github")
-log_transition("synthesize", "post_to_github")
-builder.add_edge("post_to_github", END)
-log_transition("post_to_github", "END")
-
-graph = builder.compile()
+# The original Python entry point remains available for draft-only reviews.
+graph = build_graph()

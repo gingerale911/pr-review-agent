@@ -29,51 +29,27 @@ From the project root:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r pr_review_agent/requirements.txt
+python -m pip install -e .
 ```
 
-## 3. Set the PR URL
-
-The agent expects a GitHub PR URL in the format:
-
-```text
-https://github.com/OWNER/REPO/pull/NUMBER
-```
-
-Example:
-
-```text
-https://github.com/gingerale911/pr-review-agent-test-1786830433/pull/1
-```
-
-You can set this directly in code or pass it in when invoking the graph from Python.
-
-## 4. Run the agent
-
-### Option A: use the built-in runner
+## 3. Start a review
 
 ```bash
-export $(grep -v '^#' pr_review_agent/.env | xargs)
-.venv/bin/python pr_review_agent/main.py
+pr-review review https://github.com/OWNER/REPO/pull/42
 ```
 
-This runner currently calls the graph with a PR URL defined in code. If you want a different PR, edit the URL in `pr_review_agent/main.py` before running it.
+The CLI streams progress, prints the draft, and saves the paused thread in
+SQLite. Set `DATABASE_URL` to change the default database (`sqlite:///reviews.db`).
 
-### Option B: run the graph directly in Python
+## 4. Inspect and approve
 
 ```bash
-export $(grep -v '^#' pr_review_agent/.env | xargs)
-.venv/bin/python - <<'PY'
-from pr_review_agent.graph import graph
-
-pr_url = 'https://github.com/OWNER/REPO/pull/NUMBER'
-result = graph.invoke({
-    'pr_url': pr_url,
-    'question': 'Review this PR.'
-})
-print(result.get('final_review'))
-PY
+pr-review status THREAD_ID
+pr-review approve THREAD_ID
 ```
+
+Use `pr-review approve THREAD_ID --edit "$(cat review.md)"` to post edited
+Markdown. Approval posts a PR comment and prints its URL.
 
 ## 5. Check the action log
 
@@ -116,13 +92,14 @@ Use a valid Google AI Studio model. The current confirmed model is:
 models/gemini-3.1-flash-lite
 ```
 
-## 7. Typical developer flow
+## 7. Draft-only Python usage
 
-```bash
-source .venv/bin/activate
-export $(grep -v '^#' pr_review_agent/.env | xargs)
-.venv/bin/python pr_review_agent/main.py
-cat output.txt
+```python
+from pr_review_agent.graph import graph
+
+result = graph.invoke({
+    "pr_url": "https://github.com/OWNER/REPO/pull/42",
+    "question": "Review this PR.",
+})
+print(result["final_review"])
 ```
-
-This is the usual flow for running the PR review agent locally.

@@ -1,5 +1,6 @@
 import os
 import subprocess
+import re
 from github import Github
 from pr_review_agent.logging_utils import log_action
 
@@ -19,24 +20,27 @@ def get_github_client() -> Github:
     return Github(token)
 
 
+def parse_pr_url(pr_url: str) -> tuple[str, int]:
+    match = re.fullmatch(
+        r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9][0-9]*)/?",
+        pr_url,
+    )
+    if not match:
+        raise ValueError("Expected https://github.com/OWNER/REPO/pull/NUMBER.")
+    return match[1], int(match[2])
+
+
 def get_repo_and_pr(pr_url: str):
-    g = get_github_client()
-    parts = pr_url.rstrip("/").split("/")
-    target = f"{parts[-4]}/{parts[-3]}"
+    target, pr_number = parse_pr_url(pr_url)
     log_action("tool", "GitHub API call", f"method=get_repo owner_repo={target}")
-    repo = g.get_repo(target)
-    pr_number = int(parts[-1])
+    repo = get_github_client().get_repo(target)
     log_action("tool", "GitHub API call", f"method=get_pull number={pr_number}")
-    pr = repo.get_pull(pr_number)
-    return repo, pr
+    return repo, repo.get_pull(pr_number)
 
 
 def get_repo(pr_url: str):
-    g = get_github_client()
-    parts = pr_url.rstrip("/").split("/")
-    target = f"{parts[-4]}/{parts[-3]}"
-    log_action("tool", "GitHub API call", f"method=get_repo owner_repo={target}")
-    return g.get_repo(target)
+    target, _ = parse_pr_url(pr_url)
+    return get_github_client().get_repo(target)
 
 
 def get_file_at_ref(repo, filename: str, ref: str) -> str:
@@ -49,9 +53,16 @@ def get_file_at_ref(repo, filename: str, ref: str) -> str:
         return ""
 
 
-def post_review_comment(pr_url: str, review_text: str) -> str:
-    repo, pr = get_repo_and_pr(pr_url)
-    body = f"## 🤖 Automated PR Review\n\n{review_text}"
-    log_action("tool", "GitHub API call", f"method=create_issue_comment repo={repo.full_name} pr={pr.number}")
-    comment = pr.create_issue_comment(body)
-    return getattr(comment, "html_url", "") or getattr(comment, "url", "")
+def post_review_comment(pr_url: str, review_text: str, *, marker: str) -> str:
+    target, pr_number = parse_pr_url(pr_url)
+    client = get_github_client()
+    pr = client.get_repo(target).get_pull(pr_number)
+    body = f"## 🤖 Automated PR Review\n\n{marker}\n\n{review_text}"
+
+    # A previous attempt may have posted successfully before its checkpoint was saved.
+    for comment in pr.get_issue_comments():
+        if comment.body == body and comment.user.login == client.get_user().login:
+            return comment.html_url
+
+    log_action("tool", "GitHub API call", f"method=create_issue_comment repo={target} pr={pr_number}")
+    return pr.create_issue_comment(body).html_url

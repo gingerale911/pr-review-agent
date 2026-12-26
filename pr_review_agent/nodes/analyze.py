@@ -8,6 +8,8 @@ from pr_review_agent.logging_utils import log_action
 REVIEW_PROMPT = """\
 You are a senior engineer reviewing a pull request.
 
+Review focus: {question}
+
 File: {filename}
 
 --- DIFF ---
@@ -45,6 +47,7 @@ def analyze_single_file(state: PRState) -> Dict:
     response = model.invoke([
         HumanMessage(content=REVIEW_PROMPT.format(
             filename=filename,
+            question=state.get("question", ""),
             diff=state["diff_by_file"].get(filename, "")[:4000],
             context=state["context_files"].get(filename, "")[:4000],
             cross_ref=cross_ref[:3000],

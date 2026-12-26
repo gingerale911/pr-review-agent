@@ -6,6 +6,7 @@ from pr_review_agent.logging_utils import log_action, log_final_review
 
 SYNTHESIS_PROMPT = """\
 PR title: "{title}"
+Review focus: {question}
 
 Per-file reviews:
 {findings}
@@ -29,13 +30,17 @@ def synthesize(state: PRState) -> Dict:
     security = "\n".join(
         f"- [{f['severity']}] {f['file']}: {f['issue']}"
         for f in state.get("security_findings", [])
-    ) or "None"
+    )
 
     response = model.invoke([HumanMessage(content=SYNTHESIS_PROMPT.format(
+            question=state.get("question", ""),
         title=state.get("pr_metadata", {}).get("title", ""),
         findings=findings,
-        security=security,
+        security=security or "None",
     ))])
-    log_final_review(response.content)
+    draft = response.content
+    if security:
+        draft += f"\n\n### Security findings\n{security}"
+    log_final_review(draft)
     log_action("synthesize", "completed", "final review generated")
-    return {"final_review": response.content}
+    return {"final_review": draft}

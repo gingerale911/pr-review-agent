@@ -1,6 +1,6 @@
 # PR Review Agent — Project Overview
 
-**Stack:** LangGraph · LangChain · Claude Sonnet 4.6 · PyGithub  
+**Stack:** LangGraph · LangChain · Gemini via Google AI Studio · PyGithub
 **Delivery:** 2 phases
 
 ---
@@ -79,10 +79,10 @@ flowchart TD
 | **Subgraphs** | Security subgraph | Compiled independently, mounted as a node in the main graph |
 | **Tool Calling** | GitHub API | `fetch_pr`, `expand_context`, `read_cross_ref`, `post_to_github` |
 | **Tool Calling** | LLM JSON output | `decide_next_action` returns structured JSON for routing |
-| **Persistence** | `SqliteSaver` / `PostgresSaver` | State checkpointed after every node |
+| **Persistence** | `AsyncSqliteSaver` | State checkpointed after every node |
 | **Persistence** | `thread_id` | Stable run identity across sessions |
 | **HITL** | `interrupt` | Graph pauses at `human_approval` before posting |
-| **HITL** | Resume | `graph.invoke(None, config)` restores and continues |
+| **HITL** | Resume | `Command(resume=...)` submits approval on the same thread |
 | **Streaming** | `astream_events` | Live node-by-node progress to terminal |
 
 ---
@@ -98,9 +98,9 @@ flowchart TD
 | `Send` API (parallel fan-out) | `analyze_single_file ×N` | 1 |
 | Subgraphs | Security scan compiled as a node | 1 |
 | Tool / API calls | GitHub fetch, LLM JSON output | 1 |
-| `SqliteSaver` / `PostgresSaver` | Checkpoint every node | 2 |
+| `AsyncSqliteSaver` | Checkpoint every node | 2 |
 | `interrupt` (HITL) | Human approval before posting | 2 |
-| Resume from checkpoint | `graph.invoke(None, config)` | 2 |
+| Resume from checkpoint | `Command(resume=...)` on the same thread | 2 |
 | `astream_events` | Live terminal streaming | 2 |
 
 ---
@@ -166,3 +166,36 @@ User     Graph      GitHub     LLM      Human
 
 **Phase 1** — Working agent: fetch → parallel analysis → adaptive routing → security subgraph → structured review  
 **Phase 2** — Production: checkpointing · HITL interrupt · GitHub comment posting · streaming CLI
+
+## Setup and usage
+
+Use Python 3.10 or later. From the repository root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+cp pr_review_agent/.env.example .env
+```
+
+Set `GITHUB_TOKEN` and `AI_STUDIO_API_KEY` in `.env`. The GitHub token must be
+able to read the PR and post a comment. `AI_STUDIO_MODEL` selects the Gemini
+model. `DATABASE_URL` defaults to `sqlite:///reviews.db` relative to the current
+directory. Use the same directory or an absolute SQLite path for all commands
+that act on a review thread.
+
+```bash
+pr-review review https://github.com/OWNER/REPO/pull/42 --focus "Check session handling"
+pr-review status THREAD_ID
+pr-review approve THREAD_ID
+pr-review approve THREAD_ID --edit "$(cat review.md)"
+```
+
+The `review` command streams node progress, prints the draft, and pauses. Copy
+the thread ID from its output. Run one of the `approve` commands to post either
+the saved draft or your edited Markdown. You can inspect the draft again with
+`status` across terminal sessions. After a posting failure, rerun `approve`
+with the same thread ID to retry the already approved text.
+
+For draft-only use from Python, import `graph` from `pr_review_agent.graph`
+and invoke it with `pr_url` and an optional `question`.

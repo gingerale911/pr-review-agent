@@ -1,4 +1,4 @@
-from typing import TypedDict, Annotated, Literal, Optional, List, Dict
+from typing import TypedDict, Annotated, Literal, List, Dict
 import operator
 
 
@@ -28,6 +28,8 @@ class PRState(TypedDict, total=False):
 
     # Output
     final_review: str
+    approved: bool
+    comment_url: str
 
     # Node-specific (used during parallel fan-out)
     _current_file: str
